@@ -4,6 +4,11 @@
 import * as THREE from 'three';
 
 let grain: THREE.CanvasTexture | null = null;
+/** The colour of the cut edge: cream by day, a dimmer grey-green at night. */
+let edgeColor = '#f6efdf';
+export const setEdgeColor = (c: string) => {
+  edgeColor = c;
+};
 
 /** A soft paper grain, tiled over every sheet. */
 export function paperGrain(): THREE.CanvasTexture {
@@ -57,6 +62,7 @@ export function cutout(width: number, height: number, draw: (g: CanvasRenderingC
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95 });
+  mat.name = 'cutout';
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -76,7 +82,7 @@ function edged(art: HTMLCanvasElement, edge: number): HTMLCanvasElement {
   const wg = white.getContext('2d')!;
   wg.drawImage(art, 0, 0);
   wg.globalCompositeOperation = 'source-in';
-  wg.fillStyle = '#f6efdf';
+  wg.fillStyle = edgeColor;
   wg.fillRect(0, 0, white.width, white.height);
   for (let a = 0; a < 12; a++) {
     const t = (a / 12) * Math.PI * 2;

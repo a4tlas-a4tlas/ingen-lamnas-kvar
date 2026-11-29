@@ -1234,6 +1234,50 @@ All in `src/ui/app.ts` and `src/style.css`, with no engine change.
 
 **Reduced motion:** under `prefers-reduced-motion`, the global rule cuts every animation short. The blows become a brief still highlight of their zone, the sparks are hidden and the path is simply drawn.
 
+## Milestone 14 – Pappersdioramat (in progress)
+**What the user chose:**
+- **Better graphics:** a 3D web version in Three.js, rather than a move to Unreal.
+- **The look:** a paper diorama. After the user's reference pictures, that means a **paper shadow box**:
+  - a deep frame
+  - layers of cut card one behind another, each casting a soft shadow on the next
+  - ribbed and furrowed card, grass fringes, puffy paper clouds
+  - warm muted colours by day, a deep teal sky at night
+- **The animals:** cut-out standees.
+- **The camera:** fixed, with gentle parallax.
+- **The pilot:** Dalen's road, behind a toggle.
+
+### Step 1: the road (done)
+**How it fits the game:**
+- `three` (0.186.1) is loaded only when the diorama is on (a separate chunk, about 136 kB gzipped). The flat game is unchanged and is still the default.
+- A **"Diorama / Platt"** button on boards that have one (only the road so far). It is remembered in `localStorage['ingen-lamnas-kvar/diorama']`. Without WebGL the button doesn't show.
+- **The overlays stay as they are.** The flat board's zone, marker and sweep layers are laid onto the paper ground with a CSS `matrix3d` homography that matches the camera (`src/ui/diorama/layout.ts`), recomputed every frame. So clicks, lead targets, telegraph marks and car sweeps work unchanged, drawn in perspective on the paper.
+- The DOM tokens keep the names, belief and chips, and stand over the 3D standees (`Frame.tokens`). Their own silhouettes are hidden.
+
+**The scene** (`src/ui/diorama/road.ts`, `paper.ts`, `diorama.ts`):
+- **The stage:** the board is raked about 34° toward the back, like a theatre floor, and seen almost straight on.
+  - Each zone is a strip of card overlapping the one behind it: ribbed for the verges, plain grey (or gravel) for the lanes, with white dashes.
+  - Grass fringes stand along the verges, and the culvert is an arch at the edge.
+- **The box around it:**
+  - birch wings at the sides, and a fringe of grass and flowers along the front
+  - behind: a pine row, three rolling hills (two furrowed), two ranges of blue mountains, paper clouds, the sky, and the moon at night
+  - an orange card frame with an inner shadow (CSS)
+- **Cut-outs** are canvas drawings with a thin cut edge (cream by day, grey-green at night) on alpha-tested planes, so their shadows keep their shape. The standees are the existing silhouettes (`silhouetteSvg`).
+- **Light:** a warm key from the upper left (a cool moon at night) with shadows, plus a soft front fill. The sky and the moon are unlit, so they keep their colours.
+- **Motion:**
+  - standees hop when led, and sway and slide when pushed
+  - a hit makes them shudder; a death makes them tip backwards; when gone, they vanish
+  - paper cars drive across their lane, with a headlight cone unless dark
+  - lanes where a visible car will come glow faintly
+  - the camera drifts a little with the pointer
+  - rendering happens on demand: it idles when nothing moves
+- **Reduced motion:** no parallax and no hops.
+
+**Testing:**
+- `tests/engine/diorama-layout.test.ts` checks the mapping and the homography.
+- `tests/e2e/diorama.spec.ts` turns the diorama on, checks the canvas and the labels, leads an animal by clicking its lane on the 3D board (`?debug` exposes `ilkDiorama.zoneCenter`), and turns it off again.
+- **Headless runs** need software WebGL: `playwright.config.ts` passes SwiftShader flags. `PW_CHROMIUM` can point at another Chromium build.
+- **Also:** the page gained an inline favicon, because full Chrome asks for `/favicon.ico` and logs a 404 otherwise.
+
 ## Milestone 7 – the animals rethought (done)
 Your direction:
 - **Animals are species, not named characters.** No one has special cards for being who they are.

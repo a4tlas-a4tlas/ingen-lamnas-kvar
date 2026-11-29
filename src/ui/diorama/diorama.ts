@@ -8,7 +8,7 @@ import type { Size, Species, TimeOfDay, ZoneId } from '../../engine/types';
 import { silhouetteSvg } from '../silhouettes';
 import { BOARD_D, BOARD_W, homography, matrix3d, toWorld, type Quad } from './layout';
 import { cutout, svgCutout } from './paper';
-import { buildRoad } from './road';
+import { RAKE, buildRoad } from './road';
 
 /** One of us, as the board wants it shown. */
 export interface Piece {
@@ -34,7 +34,6 @@ const PUSH_MS = 900;
 
 interface Standee {
   mesh: THREE.Mesh;
-  base: THREE.Mesh;
   group: THREE.Group;
   h: number;
   from: THREE.Vector3;
@@ -53,6 +52,8 @@ export class Diorama {
   private camera: THREE.PerspectiveCamera;
   private standees = new Map<string, Standee>();
   private tiles = new Map<string, THREE.Mesh>();
+  /** The raked stage the board lies on: standees and cars live in its space. */
+  private stage: THREE.Group;
   private cars: { mesh: THREE.Object3D; t0: number; dir: number; z: number }[] = [];
   private raf = 0;
   private aim = new THREE.Vector2();
@@ -83,31 +84,34 @@ export class Diorama {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(36, 0.8, 0.1, 90);
+    this.camera = new THREE.PerspectiveCamera(30, 0.8, 0.5, 120);
     const night = time === 'night';
-    this.scene.background = new THREE.Color(night ? '#0d1424' : '#9fb4c6');
-    this.scene.fog = new THREE.Fog(night ? '#141c2e' : '#c9c6b4', 22, 40);
+    this.scene.background = new THREE.Color(night ? '#102a33' : '#cfd9dc');
 
-    // Light: a low warm sun, or the cold moon; soft shadows between the layers.
-    this.scene.add(new THREE.HemisphereLight(night ? '#41507a' : '#f2ead8', night ? '#1a1a14' : '#6b6248', night ? 0.9 : 1.4));
-    const key = new THREE.DirectionalLight(night ? '#b8c8ff' : '#ffe2b4', night ? 1.3 : 2.4);
-    key.position.set(night ? 6 : -7, 11, night ? 4 : 6);
+    // Light: a warm light from the upper left, as in a lit shadow box – or a cool moon. Every layer casts a soft shadow on the one behind.
+    this.scene.add(new THREE.HemisphereLight(night ? '#5d7f8c' : '#fbf1de', night ? '#1b2420' : '#7a6b4e', night ? 1.0 : 1.5));
+    const key = new THREE.DirectionalLight(night ? '#bcd4ff' : '#ffe6c0', night ? 1.4 : 2.3);
+    key.position.set(night ? 7 : -8, 16, 14);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -11;
-    key.shadow.camera.right = 11;
-    key.shadow.camera.top = 11;
-    key.shadow.camera.bottom = -11;
-    key.shadow.bias = -0.0006;
-    key.shadow.radius = 4;
+    const sc = key.shadow.camera;
+    sc.left = -16;
+    sc.right = 16;
+    sc.top = 18;
+    sc.bottom = -14;
+    sc.near = 1;
+    sc.far = 70;
+    key.shadow.bias = -0.0008;
+    key.shadow.normalBias = 0.02;
     this.scene.add(key);
     // A soft light from where we sit, so the standees' faces read – no shadows from it.
-    const fill = new THREE.DirectionalLight(night ? '#9fb0e0' : '#fff1dc', night ? 0.9 : 1.1);
-    fill.position.set(0, 4, 14);
+    const fill = new THREE.DirectionalLight(night ? '#9fc0d0' : '#fff3e2', night ? 0.8 : 0.9);
+    fill.position.set(0, 6, 30);
     this.scene.add(fill);
 
     const road = buildRoad(def, time, gravel);
-    this.scene.add(road.group);
+    this.scene.add(road.stage, road.box);
+    this.stage = road.stage;
     this.tiles = road.tiles;
 
     host.addEventListener('pointermove', this.onMove);
@@ -209,8 +213,9 @@ export class Diorama {
     }
     const dir = lane === 'lane1' ? 1 : -1;
     if (dir < 0) car.scale.x = -1;
-    car.position.set(-dir * (BOARD_W / 2 + 3), 0, wz);
-    this.scene.add(car);
+    car.position.set(-dir * (BOARD_W / 2 + 3), 0.1, wz);
+    car.rotation.x = -RAKE;
+    this.stage.add(car);
     this.cars.push({ mesh: car, t0: performance.now(), dir, z: wz });
     this.wake();
   }
@@ -219,7 +224,7 @@ export class Diorama {
   zoneCenter(rect: readonly [number, number, number, number]): { x: number; y: number } {
     const [x, y, w, h] = rect;
     const p = toWorld(x + w / 2, y + h / 2);
-    return this.toScreen(new THREE.Vector3(p.x, 0.05, p.z));
+    return this.toScreen(this.stage.localToWorld(new THREE.Vector3(p.x, 0.12, p.z)));
   }
 
   dispose() {
@@ -249,18 +254,11 @@ export class Diorama {
     const mesh = svgCutout(w, h, silhouetteSvg(p.species), () => this.wake(), 256);
     mesh.position.y = h / 2 + 0.04;
     group.add(mesh);
-    // The little stand it rests on.
-    const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(w * 0.16, w * 0.18, 0.05, 24),
-      new THREE.MeshStandardMaterial({ color: '#c9bea4', roughness: 0.9 }),
-    );
-    base.position.y = 0.03;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    group.add(base);
+
     group.position.copy(at);
-    this.scene.add(group);
-    return { mesh, base, group, h, from: at.clone(), to: at.clone(), t0: 0, dur: 0, pushed: false, state: p.state, fallT0: 0, hurtT0: 0 };
+    group.rotation.x = -RAKE;
+    this.stage.add(group);
+    return { mesh, group, h, from: at.clone(), to: at.clone(), t0: 0, dur: 0, pushed: false, state: p.state, fallT0: 0, hurtT0: 0 };
   }
 
   private currentPos(s: Standee, now: number): THREE.Vector3 {
@@ -282,8 +280,8 @@ export class Diorama {
     // The camera drifts toward the pointer, and settles.
     this.look.lerp(this.aim, 0.08);
     if (this.look.distanceTo(this.aim) > 0.002) busy = true;
-    this.camera.position.set(this.look.x * 0.8, 10.2 - this.look.y * 0.4, 14.6);
-    this.camera.lookAt(this.look.x * 0.3, 0.4, -0.4);
+    this.camera.position.set(this.look.x * 0.9, 3.6 - this.look.y * 0.4, 29.5);
+    this.camera.lookAt(this.look.x * 0.3, 2.7, 0);
 
     for (const s of this.standees.values()) {
       s.group.position.copy(this.currentPos(s, now));
@@ -313,7 +311,7 @@ export class Diorama {
     this.cars = this.cars.filter((c) => {
       const k = (now - c.t0) / 1500;
       if (k >= 1) {
-        this.scene.remove(c.mesh);
+        this.stage.remove(c.mesh);
         return false;
       }
       busy = true;
@@ -334,14 +332,15 @@ export class Diorama {
   /** Tell the app where the ground and the standees are on screen. */
   private report() {
     const c = (x: number, z: number) => {
-      const p = this.toScreen(new THREE.Vector3(x, 0.06, z));
+      const p = this.toScreen(this.stage.localToWorld(new THREE.Vector3(x, 0.12, z)));
       return [p.x, p.y] as [number, number];
     };
     const quad: Quad = [c(-BOARD_W / 2, -BOARD_D / 2), c(BOARD_W / 2, -BOARD_D / 2), c(-BOARD_W / 2, BOARD_D / 2), c(BOARD_W / 2, BOARD_D / 2)];
     const tokens = new Map<string, { x: number; y: number; h: number }>();
     for (const [id, s] of this.standees) {
-      const foot = this.toScreen(s.group.position);
-      const head = this.toScreen(s.group.position.clone().add(new THREE.Vector3(0, s.h + 0.05, 0)));
+      const feet = s.group.getWorldPosition(new THREE.Vector3());
+      const foot = this.toScreen(feet);
+      const head = this.toScreen(feet.clone().add(new THREE.Vector3(0, s.h + 0.05, 0)));
       tokens.set(id, { x: (foot.x / this.size.w) * 100, y: (foot.y / this.size.h) * 100, h: Math.max(10, foot.y - head.y) });
     }
     this.onFrame({ overlay: matrix3d(homography(this.size.w, this.size.h, quad)), tokens });
