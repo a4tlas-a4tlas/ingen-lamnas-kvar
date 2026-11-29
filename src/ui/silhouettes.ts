@@ -160,6 +160,12 @@ export function silhouette(species: Species, color = shapes[species].paper): str
   return `<svg class="sil" viewBox="0 0 64 48" aria-hidden="true" style="color:${color}" fill="currentColor">${shapes[species].svg}</svg>`;
 }
 
+/** The silhouette as a standalone SVG document, its colours spelled out: for drawing onto a canvas (the diorama's standees). */
+export function silhouetteSvg(species: Species, color = shapes[species].paper): string {
+  const body = shapes[species].svg.split(CUT).join('#141a24');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48" width="256" height="192" fill="${color}">${body}</svg>`;
+}
+
 /** What stands in a story part's picture: a thing of the place. */
 export function sceneArt(kind: SceneArt): string {
   const svg = (body: string) => `<svg class="sil" viewBox="0 0 64 48" aria-hidden="true">${body}</svg>`;

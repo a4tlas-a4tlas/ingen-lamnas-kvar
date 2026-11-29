@@ -20,6 +20,7 @@ import { ENCOUNTERS, byTime, encounterOf, otherTime, zoneDef } from '../engine/e
 import { TRAITS } from '../data/traits';
 import { VERSES, VERSE_IDS } from '../data/verses';
 import { Sound } from '../audio/sound';
+import type { Diorama, Frame, Piece } from './diorama/diorama';
 import { TITLE_SCENE, sceneOf } from '../audio/scene';
 import { randomSeed } from '../engine/rng';
 import { fogSeen,
@@ -65,6 +66,30 @@ import { TIME_NAMES, TIME_NOTES } from '../data/guides.sv';
 import { animalStatuses, cranesAt, forecast, knowsTrue, type Status } from './status';
 
 const SAVE_KEY = 'ingen-lamnas-kvar/save-v1';
+/** Whether the player wants the paper diorama, where a board has one. */
+const DIORAMA_KEY = 'ingen-lamnas-kvar/diorama';
+const readFlag = (key: string) => {
+  try {
+    return localStorage.getItem(key) === 'on';
+  } catch {
+    return false;
+  }
+};
+/** The boards drawn as a paper diorama so far. */
+const DIORAMA_BOARDS = new Set<string>(['road']);
+/** Can this browser draw in 3D at all? Asked once. */
+let webglChecked: boolean | undefined;
+const webglOk = () => {
+  if (webglChecked === undefined) {
+    try {
+      const c = document.createElement('canvas');
+      webglChecked = !!(c.getContext('webgl2') || c.getContext('webgl'));
+    } catch {
+      webglChecked = false;
+    }
+  }
+  return webglChecked;
+};
 /** Milliseconds between one blow landing and the next. */
 const BLOW_GAP = 650;
 /** A belief that moved since the last render flashes once, up or down. */
@@ -199,6 +224,11 @@ export class App {
   private lastHud: { hope: number; kraft: number; mood: string } | null = null;
   /** How the next moves came about: our own act (a walk) or the hour going (a push). */
   private moveKind: 'walking' | 'pushed' = 'walking';
+  /** The paper diorama, on boards that have one and when the player wants it. */
+  private diorama: Diorama | null = null;
+  private dioramaOn = readFlag(DIORAMA_KEY);
+  /** Where each animal last stood on the board, in percent: the fallen lie where they fell. */
+  private lastSpot = new Map<string, { x: number; y: number }>();
   /** The map path we last drew fresh, so it draws itself only once. */
   private drawnPath = '';
   private tip = document.createElement('div');
@@ -270,6 +300,16 @@ export class App {
         break;
       case 'music':
         this.sound.setMusic(!this.sound.music);
+        this.render();
+        break;
+      case 'diorama':
+        this.dioramaOn = !this.dioramaOn;
+        try {
+          localStorage.setItem(DIORAMA_KEY, this.dioramaOn ? 'on' : 'off');
+        } catch {
+          // No storage: it lasts this session.
+        }
+        this.mounted = false;
         this.render();
         break;
       case 'verse-toggle': {
@@ -605,6 +645,7 @@ export class App {
       }
       this.sound.hope(hope);
       const hurt = new Set(events.flatMap((e) => (e.kind === 'hit' || e.kind === 'death' ? [e.who] : [])));
+      for (const id of hurt) this.diorama?.hurt(id);
       this.busy = false;
       this.render(hurt);
       this.speak(events, prevKraft);
@@ -620,6 +661,7 @@ export class App {
     cars.forEach((c, i) => {
       window.setTimeout(() => {
         this.sound.car(c.vehicle !== 'bil');
+        if (this.diorama && this.state) this.diorama.car(c.lane, c.vehicle !== 'bil', c.vehicle === 'mörk bil', encounterOf(this.state));
         if (!layer) return;
         const el = document.createElement('div');
         el.className = `sweep ${c.lane}${c.vehicle === 'mörk bil' ? ' dark' : ''}`;
@@ -710,6 +752,7 @@ export class App {
 
   private renderTitle() {
     this.sound.setScene(TITLE_SCENE);
+    this.disposeDiorama();
     const hasSave = loadSave() !== null;
     this.root.innerHTML = `
       <div class="screen title-screen">
@@ -741,6 +784,7 @@ export class App {
     this.tip.hidden = true;
     const s = this.state;
     this.sound.setScene(sceneOf(s));
+    if (!s || (s.phase !== 'play' && s.phase !== 'lastMoment')) this.disposeDiorama();
     if (!s) return this.renderTitle();
     if (s.phase === 'oath') return this.renderOath(s);
     if (s.phase === 'map') return this.renderMap(s);
@@ -819,12 +863,14 @@ export class App {
       })
       .join('');
     const enc = encounterOf(this.state!);
+    this.disposeDiorama();
+    const paper = this.dioramaOn && this.dioramaFits(this.state!);
     this.root.innerHTML = `
       <div class="game">
         <header class="topbar"></header>
         <main class="stage">
-          <div class="scene ${enc.id} ${this.state!.time}${this.state!.roadKind === 'gravel' && enc.id === 'road' ? ' gravel' : ''}">
-            ${sceneSvg(enc.id)}
+          <div class="scene ${enc.id} ${this.state!.time}${this.state!.roadKind === 'gravel' && enc.id === 'road' ? ' gravel' : ''}${paper ? ' diorama' : ''}">
+            ${paper ? '<div class="diorama-host"></div>' : sceneSvg(enc.id)}
             <div class="moon"><div class="cloud"></div></div>
             <div class="zones">${zoneDivs}
             </div>
@@ -852,7 +898,69 @@ export class App {
     this.mounted = true;
     // A new board: no one walked here yet.
     this.lastZone.clear();
+    this.lastSpot.clear();
     this.lastHud = null;
+    if (paper) void this.mountDiorama();
+  }
+
+  /** Does this board have a diorama, and can this browser draw it? */
+  private dioramaFits(s: GameState): boolean {
+    return DIORAMA_BOARDS.has(s.encounterId) && webglOk();
+  }
+
+  /** Load three.js and the diorama only now, and set it on the board. */
+  private async mountDiorama() {
+    const host = this.root.querySelector<HTMLElement>('.diorama-host');
+    const s = this.state;
+    if (!host || !s) return;
+    const t0 = performance.now();
+    const { Diorama } = await import('./diorama/diorama');
+    const loaded = performance.now() - t0;
+    // The board may have changed while it loaded.
+    if (!host.isConnected || this.state?.encounterId !== s.encounterId) return;
+    try {
+      this.diorama = new Diorama(host, encounterOf(s), s.time, s.roadKind === 'gravel');
+    } catch {
+      // No WebGL after all: back to the flat board.
+      this.dioramaOn = false;
+      this.mounted = false;
+      return this.render();
+    }
+    this.diorama.onFrame = (f) => this.layOnDiorama(f);
+    this.diorama.timings.load = loaded;
+    this.diorama.timings.total = performance.now() - t0;
+    if (new URLSearchParams(location.search).has('debug')) {
+      const d = this.diorama;
+      (window as unknown as { ilkDiorama: unknown }).ilkDiorama = {
+        timings: () => d.timings,
+        zoneCenter: (id: ZoneId) => {
+          const r = host.getBoundingClientRect();
+          const p = d.zoneCenter(zoneDef(this.state!, id).rect);
+          return { x: r.left + p.x, y: r.top + p.y };
+        },
+      };
+    }
+    this.render();
+  }
+
+  private disposeDiorama() {
+    this.diorama?.dispose();
+    this.diorama = null;
+  }
+
+  /** Every frame: the flat board's overlays laid onto the paper ground, and each name and its chips over its standee. */
+  private layOnDiorama(f: Frame) {
+    for (const sel of ['.zones', '.telegraph', '.sweeps']) {
+      const el = this.root.querySelector<HTMLElement>(`.scene.diorama ${sel}`);
+      if (el) el.style.transform = f.overlay;
+    }
+    for (const [id, p] of f.tokens) {
+      const el = this.root.querySelector<HTMLElement>(`.scene.diorama .token[data-animal="${id}"]`);
+      if (!el) continue;
+      el.style.left = `${p.x}%`;
+      el.style.top = `${p.y}%`;
+      el.style.setProperty('--sh', `${p.h.toFixed(1)}px`);
+    }
   }
 
   private renderGame(s: GameState, hurt?: Set<string>) {
@@ -901,6 +1009,7 @@ export class App {
         <button class="btn small" data-act="map-open">Kartan</button>
         <button class="btn small" data-act="mute">${this.sound.muted ? 'Ljud av' : 'Ljud på'}</button>
         <button class="btn small" data-act="music">${this.sound.music ? 'Musik på' : 'Musik av'}</button>
+        ${this.dioramaFits(s) ? `<button class="btn small" data-act="diorama">${this.dioramaOn ? 'Platt' : 'Diorama'}</button>` : ''}
       </div>`;
   }
 
@@ -1310,8 +1419,11 @@ export class App {
         const group = byZone.get(a.zone)!;
         const i = group.indexOf(a);
         const { x, y } = slotIn(zoneDef(s, a.zone), i, group.length);
-        el.style.left = `${x}%`;
-        el.style.top = `${y}%`;
+        this.lastSpot.set(a.id, { x, y });
+        if (!this.diorama) {
+          el.style.left = `${x}%`;
+          el.style.top = `${y}%`;
+        }
       }
       el.classList.toggle('gone', !isPresent(a));
       el.classList.toggle('safe', a.status === 'safe');
@@ -1336,6 +1448,28 @@ export class App {
         <span class="tstats"><span class="belief${beliefMove(this.lastBelief.get(a.id), a.belief)}" title="Tro">✶${a.belief}</span></span>`;
       this.lastBelief.set(a.id, a.belief);
     }
+    if (this.diorama) this.diorama.sync(this.pieces(s), this.moveKind === 'walking', this.glow(s));
+  }
+
+  /** Each of us as the diorama shows them: standing where they stand, lying where they fell, or gone. */
+  private pieces(s: GameState): Piece[] {
+    return s.animals.flatMap((a) => {
+      const spot = this.lastSpot.get(a.id);
+      if (!spot) return [];
+      const state: Piece['state'] = isPresent(a) ? 'here' : a.status === 'dead' ? 'dead' : 'gone';
+      return [{ id: a.id, species: a.species, size: a.size, x: spot.x, y: spot.y, state }];
+    });
+  }
+
+  /** On the road: the lanes where a car we can see will come this hour glow. */
+  private glow(s: GameState): Partial<Record<ZoneId, string>> {
+    const out: Partial<Record<ZoneId, string>> = {};
+    if (s.encounterId !== 'road' || s.phase === 'over') return out;
+    for (const st of s.trafficPlan[s.turn - 1] ?? []) {
+      if (st.dark && !s.darkRevealed) continue;
+      out[st.lane] = st.severity === 'kill' ? '#ff8a3c' : '#ffcf70';
+    }
+    return out;
   }
 
   private forecastHtml(s: GameState): string {

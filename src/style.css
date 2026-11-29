@@ -1139,3 +1139,26 @@ h2 .skills-btn { margin: 0 0 0 8px; vertical-align: middle; }
   .map-svg .trail path.walked.fresh { stroke-dasharray: none; }
   .trail .paws.fresh ellipse { opacity: 1; }
 }
+
+/* ---------------------------------------------------------------- the paper diorama (14.1) */
+.scene.diorama { background: #1a2030; }
+.diorama-host { position: absolute; inset: 0; }
+.diorama-host canvas { display: block; width: 100%; height: 100%; }
+.scene.diorama .moon, .scene.diorama .stars { display: none; }
+/* The flat board's overlays lie on the paper ground: the app sets their transform every frame. */
+.scene.diorama .zones, .scene.diorama .telegraph, .scene.diorama .sweeps { transform-origin: 0 0; will-change: transform; }
+.scene.diorama .zone { background: none; }
+.scene.diorama .zone span { opacity: 0.85; color: rgba(255, 250, 235, 0.92); text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+.scene.diorama .zone.target { background: rgba(255, 226, 150, 0.16); }
+.scene.diorama .light { opacity: 0.75; }
+/* Names and chips stand over the standees: the token's own picture is the 3D cut-out. */
+.scene.diorama .token { transition: opacity 1.2s, filter 0.3s; transform: translate(-50%, calc(-1 * var(--sh, 40px))); width: clamp(54px, 15%, 86px); }
+.scene.diorama .token .sil { display: none; }
+.scene.diorama .token::before { content: ''; display: block; height: var(--sh, 40px); }
+.scene.diorama .token .tname { position: relative; top: 4px; }
+.scene.diorama .zone span { left: 13%; }
+
+/* The shadow box (14.1, after the user's references): a deep frame of orange card round the diorama, and the box's inner shadow from the top. */
+/* The frame is in the scene now; the page only gives the box its shadow on the table. */
+.scene.diorama { border-radius: 2px; box-shadow: 0 2px 0 1px #3b2410, 0 22px 44px rgba(0,0,0,0.65); }
+.stage:has(.scene.diorama) { padding: 16px; }
