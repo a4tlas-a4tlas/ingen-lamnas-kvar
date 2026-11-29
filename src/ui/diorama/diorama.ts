@@ -7,7 +7,8 @@ import type { EncounterDef } from '../../engine/encounters/types';
 import type { Size, Species, TimeOfDay, ZoneId } from '../../engine/types';
 import { silhouetteSvg } from '../silhouettes';
 import { BOARD_D, BOARD_W, homography, matrix3d, toWorld, type Quad } from './layout';
-import { cutout, svgCutout } from './paper';
+import { cutout, paper, svgCutout } from './paper';
+import { Post, chooseQuality } from './post';
 import { RAKE, buildRoad } from './road';
 
 /** One of us, as the board wants it shown. */
@@ -62,6 +63,9 @@ export class Diorama {
   private observer: ResizeObserver;
   private lit = new Map<string, THREE.Color>();
   private reduced: boolean;
+  private post: Post | null = null;
+  private frameBox: THREE.Group | null = null;
+  private night: boolean;
   private onMove = (e: PointerEvent) => {
     if (this.reduced) return;
     const r = this.host.getBoundingClientRect();
@@ -74,45 +78,65 @@ export class Diorama {
   };
   /** Told every frame where things are, so the app can lay its overlays on them. */
   onFrame: (f: Frame) => void = () => undefined;
+  /** How long building and the first frame took, in ms: for the debug hook. */
+  timings: Record<string, number> = {};
 
   constructor(private host: HTMLElement, def: EncounterDef, time: TimeOfDay, gravel: boolean) {
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    // Phones draw at most 1.5 pixels per point: sharp enough, and far cheaper.
+    this.renderer.setPixelRatio(Math.min(matchMedia('(pointer: coarse)').matches ? 1.5 : 2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.VSMShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Filmic but true to colour: the light rolls off softly, like a photograph of the box.
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    const night = time === 'night';
+    this.night = night;
+    this.renderer.toneMappingExposure = night ? 1.0 : 1.05;
     host.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(30, 0.8, 0.5, 120);
-    const night = time === 'night';
-    this.scene.background = new THREE.Color(night ? '#102a33' : '#cfd9dc');
+    this.scene.background = new THREE.Color(night ? '#0c2229' : '#c9d6da');
 
-    // Light: a warm light from the upper left, as in a lit shadow box – or a cool moon. Every layer casts a soft shadow on the one behind.
-    this.scene.add(new THREE.HemisphereLight(night ? '#5d7f8c' : '#fbf1de', night ? '#1b2420' : '#7a6b4e', night ? 1.0 : 1.5));
-    const key = new THREE.DirectionalLight(night ? '#bcd4ff' : '#ffe6c0', night ? 1.4 : 2.3);
-    key.position.set(night ? 7 : -8, 16, 14);
+    // Light: a low, warm light raking in from the upper left, so every layer throws a soft
+    // shadow on the one behind – or, at night, the moon from the right.
+    this.scene.add(new THREE.HemisphereLight(night ? '#4d6f7c' : '#f6ecd8', night ? '#151d1a' : '#6d5d42', night ? 0.6 : 0.85));
+    const key = new THREE.DirectionalLight(night ? '#a9c4ff' : '#ffd29a', night ? 1.9 : 3.4);
+    key.position.set(night ? 13 : -17, night ? 15 : 11, 13);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     const sc = key.shadow.camera;
-    sc.left = -16;
-    sc.right = 16;
-    sc.top = 18;
-    sc.bottom = -14;
-    sc.near = 1;
-    sc.far = 70;
-    key.shadow.bias = -0.0008;
-    key.shadow.normalBias = 0.02;
+    sc.left = -15;
+    sc.right = 15;
+    sc.top = 16;
+    sc.bottom = -12;
+    sc.near = 2;
+    sc.far = 60;
+    key.shadow.bias = -0.0004;
+    key.shadow.radius = 7;
+    key.shadow.blurSamples = 16;
     this.scene.add(key);
     // A soft light from where we sit, so the standees' faces read – no shadows from it.
-    const fill = new THREE.DirectionalLight(night ? '#9fc0d0' : '#fff3e2', night ? 0.8 : 0.9);
+    const fill = new THREE.DirectionalLight(night ? '#9dbccc' : '#fff1dd', night ? 0.8 : 0.55);
     fill.position.set(0, 6, 30);
     this.scene.add(fill);
 
+    const tb = performance.now();
     const road = buildRoad(def, time, gravel);
+    this.timings.build = performance.now() - tb;
     this.scene.add(road.stage, road.box);
     this.stage = road.stage;
     this.tiles = road.tiles;
+
+    const quality = chooseQuality();
+    if (quality !== 'off') {
+      try {
+        this.post = new Post(this.renderer, this.scene, this.camera, quality, night);
+      } catch {
+        this.post = null;
+      }
+    }
 
     host.addEventListener('pointermove', this.onMove);
     host.addEventListener('pointerleave', this.onLeave);
@@ -127,6 +151,8 @@ export class Diorama {
     this.renderer.setSize(this.size.w, this.size.h, false);
     this.camera.aspect = this.size.w / this.size.h;
     this.camera.updateProjectionMatrix();
+    this.post?.setSize(this.size.w, this.size.h, this.renderer.getPixelRatio());
+    this.buildFrame();
     this.wake();
   }
 
@@ -229,6 +255,7 @@ export class Diorama {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.post?.dispose();
     this.observer.disconnect();
     this.host.removeEventListener('pointermove', this.onMove);
     this.host.removeEventListener('pointerleave', this.onLeave);
@@ -253,7 +280,14 @@ export class Diorama {
     const group = new THREE.Group();
     const mesh = svgCutout(w, h, silhouetteSvg(p.species), () => this.wake(), 256);
     mesh.position.y = h / 2 + 0.04;
+    // The second layer of card behind it, darker and offset: the standee reads as stacked paper.
+    (mesh.userData.back as THREE.Mesh | undefined)?.position.set(0.045, -0.035, -0.06);
     group.add(mesh);
+    // A soft shadow where it stands, lying on the stage.
+    const blot = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, w * 0.35), new THREE.MeshBasicMaterial({ map: contactShadow(), transparent: true, depthWrite: false, opacity: 0.55 }));
+    blot.rotation.x = -Math.PI / 2 + RAKE;
+    blot.position.set(0.05, 0.015, 0.02);
+    group.add(blot);
 
     group.position.copy(at);
     group.rotation.x = -RAKE;
@@ -319,9 +353,73 @@ export class Diorama {
       return true;
     });
 
-    this.renderer.render(this.scene, this.camera);
+    const tr = performance.now();
+    if (this.post) {
+      this.post.focusOn(this.stage.localToWorld(new THREE.Vector3(0, 0, 2)));
+      this.post.render(now);
+    } else this.renderer.render(this.scene, this.camera);
+    if (this.timings.firstFrame === undefined) this.timings.firstFrame = performance.now() - tr;
     this.report();
     if (busy) this.wake();
+  }
+
+  /**
+   * The box itself: a frame of orange card just in front of the scene, filling the view,
+   * and its bevelled inner walls running back from it – lit from the upper left, so the
+   * top wall falls in shadow, as in a real shadow box.
+   */
+  private buildFrame() {
+    if (this.frameBox) {
+      this.scene.remove(this.frameBox);
+      this.frameBox.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    }
+    const pos = new THREE.Vector3(0, 3.6, 29.5);
+    const forward = new THREE.Vector3(0, 2.7, 0).sub(pos).normalize();
+    // The frame stands just in front of the flowers, so the walls run back round the scene itself.
+    const d = 21;
+    const half = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * d;
+    const hh = half * 1.01;
+    const hw = half * this.camera.aspect * 1.01;
+    const border = hw * 0.075;
+    const depth = 4.5;
+    const grow = (d + depth) / d;
+    const box = new THREE.Group();
+    const card = paper(this.night ? '#8a4f22' : '#c0702e', 3);
+    const inner = paper(this.night ? '#6f6656' : '#d9c8a6', 3);
+    const bar = (w: number, h: number, x: number, y: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.25), card);
+      m.position.set(x, y, 0);
+      box.add(m);
+    };
+    // The frame: four bars round the opening.
+    bar(hw * 2 + 0.4, border + 0.2, 0, hh - border / 2 + 0.1);
+    bar(hw * 2 + 0.4, border + 0.2, 0, -hh + border / 2 - 0.1);
+    bar(border + 0.2, hh * 2, -hw + border / 2 - 0.1, 0);
+    bar(border + 0.2, hh * 2, hw - border / 2 + 0.1, 0);
+    // The inner walls: from the opening, flaring a little as they go back, so they show as a bevel.
+    const ix = hw - border;
+    const iy = hh - border;
+    const wall = (a: THREE.Vector3[], shade: number) => {
+      const g = new THREE.BufferGeometry().setFromPoints(a);
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+      g.computeVertexNormals();
+      const mat = inner.clone();
+      mat.color.multiplyScalar(shade);
+      mat.side = THREE.DoubleSide;
+      box.add(new THREE.Mesh(g, mat));
+    };
+    const f = (x: number, y: number) => new THREE.Vector3(x, y, 0);
+    // Seen from the camera, the back of the walls lies about a twelfth inside the opening: a visible bevel.
+    const b = (x: number, y: number) => new THREE.Vector3(x * grow * 0.9, y * grow * 0.9, -depth);
+    wall([f(-ix, iy), f(ix, iy), b(ix, iy), b(-ix, iy)], 0.55); // the top, in shadow
+    wall([f(-ix, -iy), b(-ix, -iy), b(ix, -iy), f(ix, -iy)], 0.85); // the floor's lip
+    wall([f(-ix, -iy), f(-ix, iy), b(-ix, iy), b(-ix, -iy)], 1.0); // the left, lit
+    wall([f(ix, -iy), b(ix, -iy), b(ix, iy), f(ix, iy)], 0.7); // the right
+    box.position.copy(pos).addScaledVector(forward, d);
+    box.lookAt(pos);
+    this.frameBox = box;
+    this.scene.add(box);
   }
 
   private toScreen(v: THREE.Vector3): { x: number; y: number } {
@@ -345,4 +443,22 @@ export class Diorama {
     }
     this.onFrame({ overlay: matrix3d(homography(this.size.w, this.size.h, quad)), tokens });
   }
+}
+
+let blotTex: THREE.CanvasTexture | null = null;
+/** A soft dark oval: the shadow right under a standee, where it touches the card. */
+function contactShadow(): THREE.CanvasTexture {
+  if (blotTex) return blotTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  // A round blot, stretched into an oval by the plane it lies on.
+  const grad = g.createRadialGradient(64, 32, 2, 64, 32, 31);
+  grad.addColorStop(0, 'rgba(20,16,10,0.85)');
+  grad.addColorStop(1, 'rgba(20,16,10,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 64);
+  blotTex = new THREE.CanvasTexture(c);
+  return blotTex;
 }

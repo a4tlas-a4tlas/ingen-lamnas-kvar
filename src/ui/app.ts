@@ -913,7 +913,9 @@ export class App {
     const host = this.root.querySelector<HTMLElement>('.diorama-host');
     const s = this.state;
     if (!host || !s) return;
+    const t0 = performance.now();
     const { Diorama } = await import('./diorama/diorama');
+    const loaded = performance.now() - t0;
     // The board may have changed while it loaded.
     if (!host.isConnected || this.state?.encounterId !== s.encounterId) return;
     try {
@@ -925,9 +927,12 @@ export class App {
       return this.render();
     }
     this.diorama.onFrame = (f) => this.layOnDiorama(f);
+    this.diorama.timings.load = loaded;
+    this.diorama.timings.total = performance.now() - t0;
     if (new URLSearchParams(location.search).has('debug')) {
       const d = this.diorama;
       (window as unknown as { ilkDiorama: unknown }).ilkDiorama = {
+        timings: () => d.timings,
         zoneCenter: (id: ZoneId) => {
           const r = host.getBoundingClientRect();
           const p = d.zoneCenter(zoneDef(this.state!, id).rect);

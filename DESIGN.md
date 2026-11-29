@@ -1278,6 +1278,45 @@ All in `src/ui/app.ts` and `src/style.css`, with no engine change.
 - **Headless runs** need software WebGL: `playwright.config.ts` passes SwiftShader flags. `PW_CHROMIUM` can point at another Chromium build.
 - **Also:** the page gained an inline favicon, because full Chrome asks for `/favicon.ico` and logs a 404 otherwise.
 
+### Step 1b: a polish pass (done)
+The user said it could look better. Compared with their references, the road was evenly lit, flat in colour, sparse, and didn't feel miniature.
+
+**Light:**
+- a low, warm key raking in from the upper left (moonlight from the right at night)
+- soft VSM shadows
+- Neutral tone mapping, which keeps the colours true
+- a weaker ambient light, for contrast
+
+**Post-processing** (`post.ts`):
+
+| Quality | Who gets it | The chain |
+|---|---|---|
+| `full` | desktop | ambient occlusion (GTAO), a shallow depth of field focused on the board (the miniature look), bloom on the moon, the lamp and the headlights, a vignette and fine grain |
+| `light` | phones | bloom and vignette only, at a pixel ratio of at most 1.5 |
+| `off` | automated browsers (`navigator.webdriver`) | nothing |
+
+`?post=full|light|off` overrides the choice.
+
+**Paper** (`paper.ts`):
+- a generated fibre normal map on every sheet, and a small tone jitter from sheet to sheet
+- every cut-out has a darker card backing just behind it, so it has thickness
+- the big flats (hills, mountains, clouds) curl gently
+- the clouds glow a little, like tissue
+
+**A real box:** the orange frame is in the scene now, just in front of the flowers. Its bevelled inner walls run back round the scene: the top wall falls in shadow and the left one catches the light.
+
+**Dressing** (`road.ts`):
+- worn asphalt with cracks and broken edge lines
+- a post-and-rail fence along the far verge, with stones and bushes beyond it
+- roadside reflector posts, and the yellow moose-warning sign
+- a second row of grass
+- at night, a street lamp pooling warm light
+- among the hills, the glen's last farm: a red cottage with white trim, its windows lit at night, and a barn
+
+**The animals:** each standee has a second, darker layer of card offset behind it, and a soft contact shadow at its feet.
+
+**Cost:** the scene builds in about 0.4 s. In the container's software WebGL a frame takes about half a second, so the browser test waits up to 20 s for the canvas. On a GPU a frame takes milliseconds. `?debug` shows `ilkDiorama.timings()`.
+
 ## Milestone 7 – the animals rethought (done)
 Your direction:
 - **Animals are species, not named characters.** No one has special cards for being who they are.

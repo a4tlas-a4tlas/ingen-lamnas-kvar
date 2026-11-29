@@ -15,7 +15,8 @@ test('the road as a paper diorama: lead an animal by its lane on the 3D board, t
   // On: the canvas takes the place of the flat backdrop, and every name stands within the scene.
   await page.getByRole('button', { name: 'Diorama' }).click();
   const scene = page.locator('.scene.diorama');
-  await expect(scene.locator('canvas')).toBeVisible();
+  // Software WebGL in CI draws a frame in about half a second: give the board time to come up.
+  await expect(scene.locator('canvas')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.scene-bg')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => 'ilkDiorama' in window)).toBe(true);
   const box = (await scene.boundingBox())!;

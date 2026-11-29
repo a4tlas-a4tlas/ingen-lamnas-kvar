@@ -281,6 +281,213 @@ function sky(p: Palette): THREE.Mesh {
 }
 
 /** Stand a flat upright on the raked stage. */
+/** Asphalt card: speckled, with cracks, and worn white edge lines – or gravel, with crumbs. */
+function asphalt(color: string, gravel: boolean): THREE.MeshStandardMaterial {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = color;
+  g.fillRect(0, 0, 1024, 256);
+  let s = 3;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < (gravel ? 5000 : 3500); i++) {
+    const v = r();
+    g.fillStyle = v < 0.5 ? `rgba(0,0,0,${0.08 + r() * 0.12})` : `rgba(255,255,255,${0.05 + r() * 0.1})`;
+    const size = gravel ? 1 + r() * 3 : 1 + r() * 1.5;
+    g.fillRect(r() * 1024, r() * 256, size, size);
+  }
+  if (!gravel) {
+    // Cracks, thin and dark, wandering.
+    g.strokeStyle = 'rgba(0,0,0,0.25)';
+    g.lineWidth = 1.2;
+    for (let i = 0; i < 9; i++) {
+      let x = r() * 1024;
+      let y = r() * 256;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (r() - 0.3) * 40;
+        y += (r() - 0.5) * 30;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    // The edge lines, worn through in places.
+    g.fillStyle = 'rgba(238,232,214,0.92)';
+    for (const y of [14, 230]) for (let x = 0; x < 1024; x += 8) if (r() > 0.12) g.fillRect(x, y + (r() - 0.5) * 2, 8, 9 + r() * 2);
+  }
+  g.globalAlpha = 0.16;
+  g.drawImage(paperGrain().image as HTMLCanvasElement, 0, 0, 1024, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const mat = paper(color, 3);
+  mat.map = tex;
+  mat.color.set('#ffffff');
+  return mat;
+}
+
+/** A post-and-rail fence of weathered wood, cut from one strip. */
+function fence(w: number, h: number, color: string): THREE.Mesh {
+  return cutout(w, h, (g, cw, ch) => {
+    g.fillStyle = color;
+    const n = Math.round(w * 1.4);
+    for (let i = 0; i <= n; i++) {
+      const x = (i / n) * (cw - cw * 0.012);
+      g.fillRect(x, ch * 0.08, cw * 0.012, ch * 0.92);
+      g.beginPath();
+      g.moveTo(x, ch * 0.08);
+      g.lineTo(x + cw * 0.006, 0);
+      g.lineTo(x + cw * 0.012, ch * 0.08);
+      g.fill();
+    }
+    for (const y of [0.25, 0.58]) g.fillRect(0, ch * y, cw, ch * 0.1);
+  }, 1024, 0.012);
+}
+
+/** The Swedish moose-warning sign: a yellow triangle with a red border and a black moose, on a grey post. */
+function mooseSign(): THREE.Mesh {
+  return cutout(0.8, 1.5, (g, cw, ch) => {
+    g.fillStyle = '#8c8f92';
+    g.fillRect(cw * 0.46, ch * 0.45, cw * 0.08, ch * 0.55);
+    const tri = (inset: number) => {
+      g.beginPath();
+      g.moveTo(cw / 2, ch * 0.02 + inset * 1.6);
+      g.lineTo(cw * 0.98 - inset * 1.4, ch * 0.5 - inset * 0.8);
+      g.lineTo(cw * 0.02 + inset * 1.4, ch * 0.5 - inset * 0.8);
+      g.closePath();
+      g.fill();
+    };
+    g.fillStyle = '#c23a2c';
+    tri(0);
+    g.fillStyle = '#f2c230';
+    tri(cw * 0.08);
+    // The moose, in a few cut shapes.
+    g.fillStyle = '#151515';
+    const mx = cw * 0.5;
+    const my = ch * 0.35;
+    g.beginPath();
+    g.ellipse(mx, my, cw * 0.14, ch * 0.04, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillRect(mx - cw * 0.12, my, cw * 0.025, ch * 0.07);
+    g.fillRect(mx + cw * 0.09, my, cw * 0.025, ch * 0.07);
+    g.beginPath();
+    g.moveTo(mx + cw * 0.1, my - ch * 0.02);
+    g.lineTo(mx + cw * 0.2, my - ch * 0.05);
+    g.lineTo(mx + cw * 0.22, my - ch * 0.02);
+    g.lineTo(mx + cw * 0.14, my + ch * 0.01);
+    g.fill();
+    g.fillRect(mx + cw * 0.15, my - ch * 0.08, cw * 0.06, ch * 0.025);
+  }, 256, 0.02);
+}
+
+/** A roadside reflector post: white, a black band, a small reflector. */
+function reflectorPost(): THREE.Mesh {
+  return cutout(0.16, 0.75, (g, cw, ch) => {
+    g.fillStyle = '#efece4';
+    g.fillRect(cw * 0.2, 0, cw * 0.6, ch);
+    g.fillStyle = '#1b1b1b';
+    g.fillRect(cw * 0.2, ch * 0.08, cw * 0.6, ch * 0.18);
+    g.fillStyle = '#f0c060';
+    g.fillRect(cw * 0.35, ch * 0.12, cw * 0.3, ch * 0.08);
+  }, 64, 0.01);
+}
+
+/** A grey stone, or a round bush. */
+function lump(color: string, w: number, h: number, seed: number): THREE.Mesh {
+  return cutout(w, h, (g, cw, ch) => {
+    g.fillStyle = color;
+    g.beginPath();
+    const n = 9;
+    for (let i = 0; i <= n; i++) {
+      const a = Math.PI + (i / n) * Math.PI;
+      const rr = 0.85 + 0.15 * Math.sin(i * 2.7 + seed);
+      const x = cw / 2 + Math.cos(a) * cw * 0.48 * rr;
+      const y = ch + Math.sin(a) * ch * 0.95 * rr;
+      if (i) g.lineTo(x, y);
+      else g.moveTo(x, y);
+    }
+    g.closePath();
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    g.beginPath();
+    g.ellipse(cw * 0.38, ch * 0.45, cw * 0.16, ch * 0.12, -0.4, 0, Math.PI * 2);
+    g.fill();
+  }, 128, 0.02);
+}
+
+/** A red Swedish cottage with white trim; its windows lit at night. */
+function cottage(night: boolean, barn: boolean): THREE.Mesh {
+  return cutout(barn ? 1.6 : 1.3, barn ? 1.2 : 1.0, (g, cw, ch) => {
+    const red = night ? '#6d2620' : '#a8382c';
+    const roof = night ? '#2a2826' : '#4a403a';
+    const white = night ? '#b9b4a6' : '#f2ede0';
+    const wall = ch * 0.45;
+    g.fillStyle = roof;
+    g.beginPath();
+    if (barn) {
+      g.moveTo(cw * 0.04, ch - wall);
+      g.lineTo(cw * 0.2, ch * 0.18);
+      g.lineTo(cw * 0.5, ch * 0.04);
+      g.lineTo(cw * 0.8, ch * 0.18);
+      g.lineTo(cw * 0.96, ch - wall);
+    } else {
+      g.moveTo(cw * 0.02, ch - wall);
+      g.lineTo(cw * 0.5, ch * 0.1);
+      g.lineTo(cw * 0.98, ch - wall);
+    }
+    g.closePath();
+    g.fill();
+    g.fillStyle = red;
+    g.fillRect(cw * 0.08, ch - wall, cw * 0.84, wall);
+    g.fillStyle = white;
+    g.fillRect(cw * 0.08, ch - wall, cw * 0.84, ch * 0.03);
+    g.fillRect(cw * 0.08, ch - wall, cw * 0.03, wall);
+    g.fillRect(cw * 0.89, ch - wall, cw * 0.03, wall);
+    if (barn) {
+      g.fillRect(cw * 0.38, ch - wall * 0.8, cw * 0.24, wall * 0.8);
+      g.fillStyle = red;
+      g.fillRect(cw * 0.4, ch - wall * 0.76, cw * 0.2, wall * 0.76);
+      g.strokeStyle = white;
+      g.lineWidth = cw * 0.015;
+      g.beginPath();
+      g.moveTo(cw * 0.4, ch - wall * 0.76);
+      g.lineTo(cw * 0.6, ch);
+      g.moveTo(cw * 0.6, ch - wall * 0.76);
+      g.lineTo(cw * 0.4, ch);
+      g.stroke();
+    } else {
+      for (const x of [0.2, 0.62]) {
+        g.fillStyle = white;
+        g.fillRect(cw * x - cw * 0.01, ch - wall * 0.78, cw * 0.2, wall * 0.42);
+        g.fillStyle = night ? '#ffd27a' : '#3a4a55';
+        g.fillRect(cw * x, ch - wall * 0.74, cw * 0.08, wall * 0.34);
+        g.fillRect(cw * x + cw * 0.1, ch - wall * 0.74, cw * 0.08, wall * 0.34);
+      }
+      g.fillStyle = white;
+      g.fillRect(cw * 0.66, ch * 0.08, cw * 0.08, ch * 0.18);
+    }
+  }, 256, 0.015);
+}
+
+/** A street lamp: a dark post and a hooded light. */
+function lamp(): THREE.Mesh {
+  return cutout(0.7, 2.4, (g, cw, ch) => {
+    g.fillStyle = '#2a2d30';
+    g.fillRect(cw * 0.15, ch * 0.05, cw * 0.08, ch * 0.95);
+    g.fillRect(cw * 0.15, ch * 0.05, cw * 0.6, cw * 0.06);
+    g.beginPath();
+    g.moveTo(cw * 0.5, ch * 0.06);
+    g.lineTo(cw * 0.9, ch * 0.06);
+    g.lineTo(cw * 0.82, ch * 0.11);
+    g.lineTo(cw * 0.58, ch * 0.11);
+    g.fill();
+    g.fillStyle = '#ffdf9a';
+    g.fillRect(cw * 0.6, ch * 0.105, cw * 0.2, ch * 0.012);
+  }, 256, 0.015);
+}
+
 const upright = (m: THREE.Object3D) => {
   m.rotation.x = -RAKE;
   return m;
@@ -317,7 +524,7 @@ export function buildRoad(def: EncounterDef, time: TimeOfDay, gravel: boolean): 
     const t = tile(z.rect);
     const road = z.id === 'lane1' || z.id === 'lane2';
     const color = road ? (gravel ? p.gravel : p.lane) : z.id === 'median' ? p.median : z.goal ? p.farVerge : p.verge;
-    const mat = road ? paper(color, 3) : ribbed(color, t.w, t.d, z.id === 'median' ? 0.18 : 0.1, true);
+    const mat = road ? asphalt(color, gravel) : ribbed(color, t.w, t.d, z.id === 'median' ? 0.18 : 0.1, true);
     // Nearer strips lie a little higher: each overlaps the one behind it, like shingles.
     const sheet = new THREE.Mesh(new THREE.BoxGeometry(t.w, 0.06, t.d + 0.12), mat);
     sheet.position.set(t.x, 0.02 + i * 0.03, t.z + 0.06);
@@ -402,6 +609,11 @@ export function buildRoad(def: EncounterDef, time: TimeOfDay, gravel: boolean): 
   for (const [x, y, back, w, seed] of clouds) {
     const c = layer(cloud(p.cloud, p.cloudShade, w, w * 0.42, seed), y - far.y, back, x);
     c.castShadow = true;
+    // Paper clouds glow a little: tissue lets the light through.
+    const cm = c.material as THREE.MeshStandardMaterial;
+    cm.emissive = new THREE.Color(time === 'night' ? '#2a3a44' : '#ffffff');
+    cm.emissiveMap = cm.map;
+    cm.emissiveIntensity = time === 'night' ? 0.4 : 0.35;
   }
   const s = layer(sky(p), 8, 9, 0);
   s.receiveShadow = true;
@@ -418,6 +630,72 @@ export function buildRoad(def: EncounterDef, time: TimeOfDay, gravel: boolean): 
   const front = fringe(p.grass, BOARD_W + 4, 0.9, p.flowers);
   front.position.set(0, near.y - 0.1, near.z + 0.6);
   box.add(front);
+
+  // ---- the dressing: what makes it a place
+  const night = time === 'night';
+  const farDike = def.zones.find((d) => d.id === 'farDike');
+  const dike = def.zones.find((d) => d.id === 'dike');
+  if (farDike) {
+    const t = tile(farDike.rect);
+    const y = (tiles.get('farDike')?.position.y ?? 0) + 0.03;
+    // A fence along the far verge's back edge, and beyond it, stones and a bush or two.
+    const f = upright(fence(BOARD_W - 0.4, 0.62, night ? '#4a3c30' : '#7d6248'));
+    f.position.set(0, y + 0.31, t.z - t.d / 2 - 0.12);
+    stage.add(f);
+    const beyond: [number, number, string, number, number][] = [[-3.8, 0.5, night ? '#2f4a33' : '#5f7d3f', 0.9, 1], [3.2, 0.6, night ? '#2f4a33' : '#557236', 1.1, 2], [-1.2, 0.25, night ? '#5a5d5c' : '#9a9a92', 0.5, 3], [1.4, 0.22, night ? '#5a5d5c' : '#a3a097', 0.42, 4]];
+    for (const [x, h, color, w, seed] of beyond) {
+      const l = upright(lump(color, w, h, seed));
+      l.position.set(x, y + h / 2, t.z - t.d / 2 - 0.55);
+      stage.add(l);
+    }
+    for (const x of [-4.3, -1.6, 1.1, 3.8]) {
+      const r = upright(reflectorPost());
+      r.position.set(x, y + 0.37, t.z + t.d / 2 - 0.18);
+      stage.add(r);
+    }
+  }
+  if (dike) {
+    const t = tile(dike.rect);
+    const y = (tiles.get('dike')?.position.y ?? 0) + 0.03;
+    for (const x of [-3.0, -0.3, 2.4]) {
+      const r = upright(reflectorPost());
+      r.position.set(x, y + 0.37, t.z - t.d / 2 + 0.22);
+      stage.add(r);
+    }
+    const sign = upright(mooseSign());
+    sign.position.set(3.75, y + 0.75, t.z - t.d / 2 + 0.35);
+    stage.add(sign);
+    // A second row of grass a little further in, and stones at the edge.
+    const g2 = upright(fringe(p.grass, BOARD_W, 0.22));
+    g2.position.set(0.2, y + 0.11, t.z - t.d / 2 + 0.6);
+    stage.add(g2);
+    for (const [x, w, seed] of [[-4.4, 0.4, 5], [3.4, 0.32, 6]] as const) {
+      const s = upright(lump(night ? '#5d605e' : '#a6a39a', w, w * 0.5, seed));
+      s.position.set(x, y + w * 0.25, t.z + t.d / 2 - 0.4);
+      stage.add(s);
+    }
+    if (night) {
+      // A street lamp at the near verge, its light pooling on the road.
+      const l = upright(lamp());
+      l.position.set(-3.9, y + 1.2, t.z - t.d / 2 + 0.5);
+      stage.add(l);
+      const glow = new THREE.PointLight('#ffcf80', 9, 7, 1.6);
+      glow.position.set(-3.5, y + 2.3, t.z - t.d / 2 + 0.2);
+      stage.add(glow);
+    }
+  }
+  // The glen's last farm among the hills: the place we are leaving.
+  const house = cottage(night, false);
+  house.position.set(-2.4, far.y + 2.05, far.z - 1.95);
+  box.add(house);
+  const barn = cottage(night, true);
+  barn.position.set(2.9, far.y + 2.75, far.z - 3.2);
+  box.add(barn);
+  if (night) {
+    const win = new THREE.PointLight('#ffc970', 2.5, 3, 2);
+    win.position.set(-2.4, far.y + 2.0, far.z - 1.6);
+    box.add(win);
+  }
 
   return { stage, box, tiles };
 }
